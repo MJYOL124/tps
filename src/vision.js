@@ -139,6 +139,8 @@
       if (this._workerReady) { this._workerReady.reject(new Error(msg.message || '模型加载失败')); this._workerReady = null; }
       return;
     }
+    // The worker is shared with palm / face messages; ignore anything that is not ours.
+    if (msg.type !== 'result' && msg.type !== 'error') return;
     var job = this.pending.get(msg.id);
     if (!job) return;
     this.pending.delete(msg.id);

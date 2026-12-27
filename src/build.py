@@ -35,7 +35,7 @@ ORT_FILES = [
     "ort-wasm-simd-threaded.mjs",
     "ort-wasm-simd-threaded.wasm",
 ]
-MODELS = ["finder.onnx", "refiner.onnx", "palm.onnx"]
+MODELS = ["finder.onnx", "refiner.onnx", "palm.onnx", "face.onnx"]
 
 SW_TEMPLATE = r"""/* CubeTPS service worker — 离线缓存（版本随构建自动变化） */
 const VERSION = 'cubetps-__VERSION__';
@@ -50,6 +50,7 @@ const PRECACHE = [
   './models/finder.onnx',
   './models/refiner.onnx',
   './models/palm.onnx',
+  './models/face.onnx',
   './icons/favicon-32.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -231,6 +232,7 @@ def main() -> None:
     lic_src = PROJ / "assets" / "licenses"
     copy_if_needed(lic_src / "AGPL-3.0.txt", OUT / "LICENSE")
     copy_if_needed(lic_src / "MIT-ONNXRuntime.txt", lic_dir / "MIT-ONNXRuntime.txt")
+    copy_if_needed(lic_src / "MIT-YuNet.txt", lic_dir / "MIT-YuNet.txt")
     copy_if_needed(lic_src / "Apache-2.0.txt", lic_dir / "Apache-2.0.txt")
     copy_if_needed(lic_src / "OFL-SpaceGrotesk.txt", lic_dir / "OFL-SpaceGrotesk.txt")
     copy_if_needed(lic_src / "OFL-BarlowCondensed.txt", lic_dir / "OFL-BarlowCondensed.txt")

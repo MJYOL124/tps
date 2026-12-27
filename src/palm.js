@@ -16,8 +16,10 @@
     this.finder = finder;
     this.mode = finder.mode;
     this.loaded = false;
+    this.facesReady = false;
     this.seq = 0;
     this.pending = new Map();
+    this.pendingFace = new Map();
     this.lastMs = 0;
   }
 
@@ -25,10 +27,19 @@
     if (msg.type === 'palm-ready') {
       if (this._ready) { this._ready.resolve(); this._ready = null; }
       this.loaded = true;
+      this.facesReady = !!msg.face;
       return;
     }
     if (msg.type === 'palm-error') {
       if (this._ready) { this._ready.reject(new Error(msg.message || '手部模型加载失败')); this._ready = null; }
+      return;
+    }
+    if (msg.type === 'face-result') {
+      var fjob = this.pendingFace.get(msg.id);
+      if (fjob) {
+        this.pendingFace.delete(msg.id);
+        fjob.resolve(msg.faces || []);
+      }
       return;
     }
     if (msg.type !== 'palm-result' && msg.type !== 'palm-run-error') return;
@@ -61,6 +72,27 @@
     this.session = await ort.InferenceSession.create(new Uint8Array(await res.arrayBuffer()), { executionProviders: ['wasm'] });
     this.loaded = true;
     return true;
+  };
+
+  // Detect faces in a full frame bitmap; used to veto palm detections that are
+  // actually a face / ear / warm skin patch. Resolves to [] when unavailable.
+  PalmDetector.prototype.detectFaces = function (bitmap) {
+    if (!this.loaded || !this.facesReady || this.mode !== 'worker' || !this.finder.worker) {
+      if (bitmap && bitmap.close) bitmap.close();
+      return Promise.resolve([]);
+    }
+    var self = this;
+    var id = ++this.seq;
+    return new Promise(function (resolve) {
+      self.pendingFace.set(id, { resolve: resolve });
+      try {
+        self.finder.worker.postMessage({ type: 'face-run', id: id, bitmap: bitmap }, [bitmap]);
+      } catch (err) {
+        self.pendingFace.delete(id);
+        if (bitmap && bitmap.close) bitmap.close();
+        resolve([]);
+      }
+    });
   };
 
   /**
@@ -125,10 +157,11 @@
    * rows: [rot, anchorIdx, logit, 18 floats (4 box + 14 palm landmarks)]
    * Palm landmarks are used both to tighten the box and to reject degenerate
    * (background / face) detections whose geometry does not look like a palm.
+   * faceBoxes: optional YuNet face boxes (normalised) used to veto face candidates.
    */
-  function decodePalmCands(rows, vw, vh, scoreThr) {
+  function decodePalmCands(rows, vw, vh, scoreThr, faceBoxes) {
     if (!rows || !rows.length) return null;
-    var minScore = scoreThr == null ? 0.32 : scoreThr;
+    var minScore = scoreThr == null ? 0.28 : scoreThr;
     var cand = [];
     for (var r = 0; r < rows.length; r++) {
       var row = rows[r], k = row[0], i = row[1], score = sigmoid(row[2]);
@@ -162,12 +195,34 @@
       if ((lx1 - lx0) * (ly1 - ly0) < 0.0004) continue;
       // pad the union box slightly so the whole hand (including fingers) is framed
       var pad = Math.max(bw, bh) * 0.15;
-      cand.push({
-        score: score, rot: k,
+      var box = {
         x0: Math.max(0, x0 - pad), y0: Math.max(0, y0 - pad),
         x1: Math.min(1, x1 + pad), y1: Math.min(1, y1 + pad),
-        lm: lm
-      });
+        lm: lm, score: score
+      };
+      box.area = (box.x1 - box.x0) * (box.y1 - box.y0);
+      box.ratio = (box.x1 - box.x0) / Math.max(0.001, box.y1 - box.y0);
+      var cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2;
+      // Veto candidates that sit on a detected face / ear, unless the palm network
+      // is extremely confident (YuNet occasionally mistakes a huge open palm for a face).
+      if (score < 0.78 && faceBoxes && faceBoxes.length) {
+        var onFace = false;
+        for (var f = 0; f < faceBoxes.length; f++) {
+          var fb = faceBoxes[f];
+          if ((fb.score || 0) < 0.35) continue;
+          var fp = Math.max(fb.x1 - fb.x0, fb.y1 - fb.y0) * 0.12;
+          if (cx >= fb.x0 - fp && cx <= fb.x1 + fp && cy >= fb.y0 - fp && cy <= fb.y1 + fp) { onFace = true; break; }
+          var ix = Math.max(0, Math.min(box.x1, fb.x1) - Math.max(box.x0, fb.x0));
+          var iy = Math.max(0, Math.min(box.y1, fb.y1) - Math.max(box.y0, fb.y0));
+          var uni = box.area + (fb.x1 - fb.x0) * (fb.y1 - fb.y0) - ix * iy;
+          if (uni > 1e-6 && ix * iy / uni > 0.22) { onFace = true; break; }
+        }
+        if (onFace) continue;
+      }
+      // Weak detections in the upper half of the frame are almost always faces / ears
+      // or background patterns; a hand resting on the table sits in the lower half.
+      if (score < 0.70 && cy < 0.48) continue;
+      cand.push({ score: score, rot: k, x0: box.x0, y0: box.y0, x1: box.x1, y1: box.y1, lm: lm, area: box.area, ratio: box.ratio });
     }
     if (!cand.length) return null;
     cand.sort(function (a, b) { return b.score - a.score; });

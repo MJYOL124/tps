@@ -17,6 +17,12 @@ CubeTPS 页面代码以 **AGPL-3.0**（GNU Affero General Public License v3.0）
 - 许可：Apache License 2.0（全文见 `licenses/Apache-2.0.txt`）
 - 使用方式：`models/palm.onnx` 原样分发，在浏览器本地通过 ONNX Runtime Web 对 0° / 90° / 180° / 270° 四个旋转视角推理，用于区分真实手掌与暖色背景、脸部，驱动手势自动计时；模型不可用时回退到肤色启发式。
 
+## 2.1 YuNet 人脸检测（MIT）
+
+- 项目：[opencv/opencv_zoo — face_detection_yunet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
+- 模型：[face_detection_yunet_2023mar.onnx](https://huggingface.co/opencv/opencv_zoo)（© 2020 Shiqi Yu，MIT License，全文见 `licenses/MIT-YuNet.txt`）
+- 使用方式：`models/face.onnx` 原样分发，在浏览器本地通过 ONNX Runtime Web 以 640×640 推理，得到人脸框后用于否决落在人脸/耳朵区域的手掌候选，避免把脸或暖色背景误判成手；该模型为可选组件，加载失败时手掌检测仍可独立工作。
+
 ## 3. ONNX Runtime Web 1.31.1（MIT）
 
 - 项目：[microsoft/onnxruntime](https://github.com/microsoft/onnxruntime)

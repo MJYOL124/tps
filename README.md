@@ -33,7 +33,7 @@
 ├── index.html              页面本体（样式、字体、立方体库、识别逻辑与页面逻辑已内联）
 ├── vision-worker.js        后台推理 Worker（OffscreenCanvas + ONNX Runtime Web）
 ├── vendor/                 ONNX Runtime Web 1.31.1 wasm-only 运行时
-├── models/                 CubeCheck finder.onnx / refiner.onnx 与 MediaPipe 手掌检测 palm.onnx
+├── models/                 CubeCheck finder.onnx / refiner.onnx、MediaPipe 手掌检测 palm.onnx 与 YuNet 人脸检测 face.onnx
 ├── icons/                  PWA 图标（192 / 512 / maskable / apple-touch / favicon）
 ├── manifest.webmanifest    PWA 清单
 ├── sw.js                   Service Worker（离线缓存）
@@ -68,7 +68,7 @@ python3 -m http.server 8080
 
 然后打开 <http://localhost:8080>，允许摄像头权限即可。
 
-> 首次打开需要加载约 37 MB 的资源（三个 ONNX 模型 + WASM 运行时，占绝大部分）；托管方开启 gzip / brotli 后约 24 MB。资源只下载一次，之后由 Service Worker 缓存，可离线使用。摄像头 API 需要安全上下文：电脑本地用 `http://localhost` 即可，手机访问请用 HTTPS 部署地址。
+> 首次打开需要加载约 37 MB 的资源（四个 ONNX 模型 + WASM 运行时，占绝大部分）；托管方开启 gzip / brotli 后约 24 MB。资源只下载一次，之后由 Service Worker 缓存，可离线使用。摄像头 API 需要安全上下文：电脑本地用 `http://localhost` 即可，手机访问请用 HTTPS 部署地址。
 
 ## 部署到手机使用
 
@@ -93,7 +93,7 @@ python3 -m http.server 8080
 
 1. **锁定魔方**：整帧 finder → 裁剪 ×1.35 交给 refiner 精修，锁定后只在上一帧框附近追踪；置信度不足回退整帧重扫。
 2. **逐帧采样**：锁定后每一帧摄像头画面都在魔方框内（外扩 8%）采样 64×64 灰度小图（运动分数）与 96×96 彩色小图（招式识别用）；同时把原始帧缓存进本轮录制。
-3. **手势计时**：用 MediaPipe 手掌检测 ONNX 模型对整帧做 0°/90°/180°/270° 四方向推理，只有连续多帧确认是真实手掌、静止且没有盖住魔方中心才算「手平放在桌面」；按住 ≥3 秒后抬起 → 开始计时与录制；录制中手回到桌面持续约 0.12 秒 → 停止。背景与脸不会被当成手，手也不会被误判为脸；模型加载失败时自动回退到肤色启发式。开头 / 结尾含手掌的帧会在分析前裁掉，避免手掌盖住魔方被误判成转动。
+3. **手势计时**：用 MediaPipe 手掌检测 ONNX 模型对整帧做 0°/90°/180°/270° 四方向推理，识别到手立即绘制手框并实时显示放稳进度；只有多帧稳定确认是真实手掌、静止且没有盖住魔方中心才算「手平放在桌面」；按住 ≥3 秒后抬起 → 开始计时与录制；录制中手回到桌面即停止。YuNet 人脸检测会否决落在人脸/耳朵上的候选，背景与脸不会被当成手；模型加载失败时自动回退到肤色启发式。开头 / 结尾含手掌的帧会在分析前裁掉，避免手掌盖住魔方被误判成转动。
 4. **停手分析**：结束后离线重算运动曲线：滑动平滑 → 自适应底噪确定阈值 → 活动段峰值作为一步 → 过长的峰间隔按节奏补步；时间从第一转开始到最后一转结束。平均 TPS = 步数 ÷ 用时；最高 TPS = 任意 1 秒窗口内步数最大值；停顿 = 相邻两步间隔超过阈值（标准灵敏度约 0.42 秒）的部分扣除正常步距后计入。
 5. **招式识别**：对每一步的动作窗口，先按「解码出的三面 27 格状态快照」把录像切成一串稳定状态（停顿处的静止帧），再用相邻两个状态之间的变化判定招式：
    - 六个面各自 9 格颜色的旋转方向 → `R R' R2 / U U' U2 / F F' F2 / D D' D2 / L L' L2 / B B' B2`；
@@ -115,6 +115,7 @@ python3 -m http.server 8080
 ## 技术栈
 
 - 魔方定位：CubeCheck（AGPL-3.0）ONNX 角点模型，输入 256×256，输出 7 个可见角点与存在置信度。
+- 手势与防误触：MediaPipe 手掌检测（Apache-2.0，四方向 192×192）识别手部；YuNet 人脸检测（MIT，640×640）用于排除人脸/耳朵候选。
 - 推理运行时：ONNX Runtime Web 1.31.1（MIT）wasm-only 构建，单线程 SIMD，通过 Web Worker + OffscreenCanvas 在后台推理，主线程只做裁切、采样与叠加绘制；不支持 Worker 时自动退回主线程推理。
 - 招式识别 / 公式分步：内置 3×3 魔方模拟与公式库（置换、CFOP / Roux 切分、OLL 57 / PLL 21、3D 投影渲染、SVG 展开图），全部为本地纯 JS，无网络依赖。
 - 录像：`MediaRecorder` 直接录制摄像头流（优先 MP4/H.264，其次 WebM）；录像 Blob 与统计元数据分开存放在 IndexedDB（`solves` / `videos` 两个表）。

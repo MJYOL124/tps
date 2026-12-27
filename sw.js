@@ -1,5 +1,5 @@
 /* CubeTPS service worker — 离线缓存（版本随构建自动变化） */
-const VERSION = 'cubetps-bdda9d82f3';
+const VERSION = 'cubetps-6d179aaf4a';
 const PRECACHE = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const PRECACHE = [
   './models/finder.onnx',
   './models/refiner.onnx',
   './models/palm.onnx',
+  './models/face.onnx',
   './icons/favicon-32.png',
   './icons/icon-192.png',
   './icons/icon-512.png',

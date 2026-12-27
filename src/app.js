@@ -166,7 +166,8 @@
     palmReady: false,
     skinFallback: false
   };
-  var gesture = { present: false, since: 0, ready: false, backSince: 0, awaySince: 0, lastStats: null, lastOn: false, box: null, hist: [], votes: [] };
+  var gesture = { present: false, since: 0, ready: false, backSince: 0, awaySince: 0, lastStats: null, lastOn: false, box: null, hist: [], votes: [], missStreak: 0, lastDetectT: 0 };
+  var faceBoxes = [], faceAt = 0, faceBmpCanvas = null, faceBmpCtx = null;
 
   var overlaySize = { w: 0, h: 0, dpr: 1 };
   var overlayRaf = 0, vfcId = 0, sampleRaf = 0;
@@ -358,6 +359,8 @@
     var st = '';
     if (p === 'idle') {
       if (state.handReady) st = '手已放稳 ' + Math.round(GESTURE_HOLD_MS / 1000) + ' 秒了 · 抬起手开始计时';
+      else if (!state.palmReady && !state.skinFallback) st = '正在加载手部识别模型…';
+      else if (state.skinFallback) st = '手部模型不可用 · 已切换肤色识别（精度较低）';
       else st = '手平放在桌面 ' + Math.round(GESTURE_HOLD_MS / 1000) + ' 秒后抬起，开始计时';
     } else if (p === 'armed') st = '已就绪 · 抬起手开始计时';
     else if (p === 'running') st = '计时中 · 手放回桌面结束';
@@ -405,10 +408,12 @@
       await palm.load({ base: base, wasmPaths: wasmPaths, ort: window.ort });
       state.palmReady = true;
       state.skinFallback = false;
+      if (state.phase === 'idle') applyPhaseCopy();
       if (state.running && state.cameraReady && state.tab === 'timer') startHandLoop(state.loopGen);
     } catch (err) {
       state.palmReady = false;
       state.skinFallback = true;
+      if (state.phase === 'idle') applyPhaseCopy();
       console.warn('[CubeTPS] palm model load failed, using skin fallback', err);
     }
   }
@@ -448,47 +453,76 @@
   }
 
   function applyHandStats(t, hs) {
-    var still = false, confirmed = false;
-    if (hs && hs.box) {
+    var has = !!(hs && hs.box);
+    if (has) {
       var b = hs.box;
       var cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+      gesture.missStreak = 0;
+      gesture.lastDetectT = t;
       gesture.hist.push({ t: t, cx: cx, cy: cy });
       gesture.votes.push({ t: t, cx: cx, cy: cy, score: hs.score || 0 });
-      while (gesture.hist.length && t - gesture.hist[0].t > 950) gesture.hist.shift();
-      while (gesture.votes.length && t - gesture.votes[0].t > 1400) gesture.votes.shift();
+    } else {
+      gesture.missStreak++;
+    }
+    while (gesture.hist.length && t - gesture.hist[0].t > 1300) gesture.hist.shift();
+    while (gesture.votes.length && t - gesture.votes[0].t > 1600) gesture.votes.shift();
+
+    if (has) {
+      var b2 = hs.box;
+      var cx2 = (b2.x0 + b2.x1) / 2, cy2 = (b2.y0 + b2.y1) / 2;
+      var still = false, confirmed = false;
       var ref = null;
       for (var i = 0; i < gesture.hist.length; i++) {
-        if (t - gesture.hist[i].t >= 350) { ref = gesture.hist[i]; break; }
+        if (t - gesture.hist[i].t >= 300) { ref = gesture.hist[i]; break; }
       }
-      if (ref && Math.hypot(cx - ref.cx, cy - ref.cy) < 0.045) still = true;
-      // A single frame can confuse a face / warm background with a palm. Require
-      // several consistent detections at the same place, with a decent average score,
-      // before accepting it as a real hand resting on the table.
-      var sum = 0, consistent = 0, first = gesture.votes[0];
-      for (i = 0; i < gesture.votes.length; i++) {
+      if (ref && Math.hypot(cx2 - ref.cx, cy2 - ref.cy) < 0.065) still = true;
+      // Real hands flicker a little at 3-5 detections per second. Confirm from the
+      // recent votes near the current centre instead of requiring an unbroken streak,
+      // so a single dropped frame never wipes the progress.
+      var near = 0, sum = 0;
+      for (i = gesture.votes.length - 1; i >= 0; i--) {
         var v = gesture.votes[i];
-        sum += v.score;
-        if (Math.hypot(v.cx - cx, v.cy - cy) < 0.055) consistent++;
+        if (Math.hypot(v.cx - cx2, v.cy - cy2) < 0.075) { near++; sum += v.score; }
+        if (t - v.t > 1500) break;
       }
-      if (gesture.votes.length >= 3 && t - first.t >= 700 && consistent === gesture.votes.length &&
-          (sum / gesture.votes.length) >= 0.44) confirmed = true;
-      if ((hs.score || 0) >= 0.72 && gesture.votes.length >= 2) confirmed = true;
+      if (near >= 2 && (sum / near) >= 0.36) confirmed = true;
+      if ((hs.score || 0) >= 0.75 && near >= 2) confirmed = true;
       hs.still = still;
       hs.confirmed = confirmed;
-    } else {
-      gesture.hist.length = 0;
-      gesture.votes.length = 0;
-    }
-    gesture.lastStats = hs;
-    var b = hs && hs.box;
-    if (b) {
+      gesture.lastStats = hs;
       if (gesture.box) {
-        gesture.box.x0 += (b.x0 - gesture.box.x0) * 0.4;
-        gesture.box.y0 += (b.y0 - gesture.box.y0) * 0.4;
-        gesture.box.x1 += (b.x1 - gesture.box.x1) * 0.4;
-        gesture.box.y1 += (b.y1 - gesture.box.y1) * 0.4;
-      } else gesture.box = { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 };
-    } else gesture.box = null;
+        gesture.box.x0 += (b2.x0 - gesture.box.x0) * 0.4;
+        gesture.box.y0 += (b2.y0 - gesture.box.y0) * 0.4;
+        gesture.box.x1 += (b2.x1 - gesture.box.x1) * 0.4;
+        gesture.box.y1 += (b2.y1 - gesture.box.y1) * 0.4;
+      } else gesture.box = { x0: b2.x0, y0: b2.y0, x1: b2.x1, y1: b2.y1 };
+    } else if (gesture.missStreak >= 2) {
+      // Two consecutive misses: the hand has really left. Keep recent votes/hist so
+      // the hand coming back confirms immediately at the same spot.
+      gesture.lastStats = null;
+      gesture.box = null;
+    }
+  }
+
+  function grabFrameBitmap() {
+    if (typeof createImageBitmap !== 'function' || !el.video || el.video.readyState < 2) return Promise.resolve(null);
+    try {
+      var res = createImageBitmap(el.video);
+      if (res && res.catch) {
+        return res.catch(function () {
+          try {
+            if (!faceBmpCtx) {
+              faceBmpCanvas = document.createElement('canvas');
+              faceBmpCanvas.width = 640; faceBmpCanvas.height = 640;
+              faceBmpCtx = faceBmpCanvas.getContext('2d');
+            }
+            faceBmpCtx.drawImage(el.video, 0, 0, 640, 640);
+            return createImageBitmap(faceBmpCanvas);
+          } catch (e) { return null; }
+        });
+      }
+      return Promise.resolve(res);
+    } catch (e) { return Promise.resolve(null); }
   }
 
   function startHandLoop(gen) {
@@ -504,13 +538,26 @@
         var tiles = grabHandTiles();
         return palm.detect(tiles).then(function (res) {
           if (token !== handToken || gen !== state.loopGen) return;
-          var hs = CubePalm.decodePalmCands(res.cands, state.vw, state.vh, 0.32);
-          applyHandStats(t0, hs);
+          var cands = (res && res.cands) || [];
+          if (!cands.length) { applyHandStats(t0, null); return; }
+          var needFace = palm.facesReady && (performance.now() - faceAt > 600);
+          var fp = needFace ? grabFrameBitmap().then(function (bmp) {
+            if (!bmp) return [];
+            return palm.detectFaces(bmp);
+          }).then(function (faces) {
+            faceBoxes = faces || [];
+            faceAt = performance.now();
+          }).catch(function () { faceAt = performance.now(); }) : Promise.resolve();
+          return fp.then(function () {
+            if (token !== handToken || gen !== state.loopGen) return;
+            var hs = CubePalm.decodePalmCands(cands, state.vw, state.vh, 0.28, faceBoxes);
+            applyHandStats(t0, hs);
+          });
         });
       }) : Promise.resolve();
       job.catch(function (err) { console.warn('[CubeTPS] hand detect failed', err); }).then(function () {
         if (token !== handToken || gen !== state.loopGen || !state.running) return;
-        handTimer = setTimeout(tick, 120);
+        handTimer = setTimeout(tick, 50);
       });
     })();
   }
@@ -1158,8 +1205,11 @@
     // the cube. Faces and warm backgrounds can never satisfy this condition.
     if (!hs || !hs.hand || !hs.box || !hs.still || !hs.confirmed) return false;
     var b = hs.box;
+    // Weak detections in the upper half are face / ear fragments, not a hand on the desk.
+    var cy = (b.y0 + b.y1) / 2;
+    if (cy < 0.48 && (hs.score || 0) < 0.75) return false;
     var area = (b.x1 - b.x0) * (b.y1 - b.y0);
-    if (area < 0.008) return false;
+    if (area < 0.004) return false;
     var cb = finder.track && finder.track.bbox;
     if (cb) {
       // Only the central part of the cube counts as "being turned". The tracker's
@@ -2776,7 +2826,7 @@
     var hs = gesture.lastStats;
     if (!hs) return;
     var b = gesture.box;
-    if (b && hs.confirmed) {
+    if (b) {
       var p0 = mapNorm(b.x0, b.y0), p1 = mapNorm(b.x1, b.y1);
       var bx = clamp(Math.min(p0.x, p1.x), 3, w - 3);
       var bx2 = clamp(Math.max(p0.x, p1.x), 3, w - 3);
@@ -2785,7 +2835,8 @@
       var bw = bx2 - bx, bh = by2 - by;
       if (bw < 12 || bh < 12) return;
       var ready = gesture.ready && state.phase === 'idle';
-      var rgb = ready ? '61,232,255' : '132,214,255';
+      var tracking = !!hs.confirmed;
+      var rgb = ready ? '61,232,255' : (tracking ? '132,214,255' : '150,178,188');
       var rad = clamp(Math.min(bw, bh) * 0.12, 8, 18);
       ctx.save();
       roundRectPath(ctx, bx, by, bw, bh, rad);
@@ -2811,9 +2862,10 @@
       ctx.moveTo(bx + L, by2); ctx.lineTo(bx, by2); ctx.lineTo(bx, by2 - L);
       ctx.stroke();
       var label = '';
-      if (state.phase === 'running') label = '手放回桌面结束';
+      if (state.phase === 'running') label = tracking ? '手放回桌面结束' : '识别到手 · 放稳中';
       else if (ready) label = '手已放稳 · 抬起开始';
       else if (gesture.present) label = '手 · 放稳 ' + ((ts - gesture.since) / 1000).toFixed(1) + 's';
+      else if (!tracking) label = '识别到手 · 放稳中';
       else label = '手';
       ctx.font = '600 11px ui-monospace, "SF Mono", Menlo, "PingFang SC", monospace';
       var tw = ctx.measureText(label).width;
@@ -3275,7 +3327,7 @@
       startNow: function () { if (state.phase === 'idle') startSolveOnset(performance.now()); },
       finish: function () { if (state.phase === 'running') finishSolve(false); },
       cancel: cancelArmed,
-      gesture: function () { return { present: gesture.present, ready: gesture.ready, awaySince: gesture.awaySince, box: gesture.box, lastStats: gesture.lastStats, handReady: state.handReady, palmReady: state.palmReady }; },
+      gesture: function () { return { present: gesture.present, ready: gesture.ready, awaySince: gesture.awaySince, box: gesture.box, lastStats: gesture.lastStats, handReady: state.handReady, palmReady: state.palmReady, missStreak: gesture.missStreak, faceBoxes: faceBoxes }; },
       injectHand: function (hs) {
         applyHandStats(performance.now(), hs);
         if (gesture.lastStats) { gesture.lastStats.confirmed = true; gesture.lastStats.still = true; }
@@ -3290,8 +3342,11 @@
         if (!palm || !palm.loaded) return { loaded: false };
         var tiles = grabHandTiles();
         var r = await palm.detect(tiles);
-        var hs = CubePalm.decodePalmCands(r.cands, state.vw, state.vh, 0.20);
-        return { loaded: true, ms: r.ms, cands: r.cands.length, best: r.cands.length ? Math.max.apply(null, r.cands.map(function (c) { return c[2]; })) : 0, hs: hs };
+        var bmp = await grabFrameBitmap();
+        var faces = bmp ? await palm.detectFaces(bmp) : [];
+        faceBoxes = faces; faceAt = performance.now();
+        var hs = CubePalm.decodePalmCands(r.cands, state.vw, state.vh, 0.20, faces);
+        return { loaded: true, ms: r.ms, cands: r.cands.length, best: r.cands.length ? Math.max.apply(null, r.cands.map(function (c) { return c[2]; })) : 0, faces: faces, hs: hs };
       },
       handSignal: function (on) {
         if (state.phase !== 'running') return;
