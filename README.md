@@ -1,5 +1,7 @@
 # CubeTPS · 魔方复原录像分析（v3）
 
+> 在线体验：<https://mjyol124.github.io/tps/>　|　源码：<https://github.com/MJYOL124/tps>
+
 全屏摄像头录下复原过程，结束后**离线逐帧识别招式与公式**，给出步数、平均 / 最高 TPS、停顿、TPS 曲线，并把复原公式按 **CFOP 或 Roux** 分步、生成打乱公式与展开图、用 3D 魔方复盘还原过程。纯前端静态站点，画面、录像、推理与统计全部留在浏览器本地（IndexedDB + localStorage），不上传任何数据，手机也能用。
 
 ## 功能一览
@@ -31,13 +33,27 @@
 ├── index.html              页面本体（样式、字体、立方体库、识别逻辑与页面逻辑已内联）
 ├── vision-worker.js        后台推理 Worker（OffscreenCanvas + ONNX Runtime Web）
 ├── vendor/                 ONNX Runtime Web 1.31.1 wasm-only 运行时
-├── models/                 CubeCheck finder.onnx / refiner.onnx（各约 9.5 MB）
+├── models/                 CubeCheck finder.onnx / refiner.onnx 与 MediaPipe 手掌检测 palm.onnx
 ├── icons/                  PWA 图标（192 / 512 / maskable / apple-touch / favicon）
 ├── manifest.webmanifest    PWA 清单
 ├── sw.js                   Service Worker（离线缓存）
 ├── LICENSE                 AGPL-3.0（本页面代码）
 ├── NOTICE.md               第三方组件与许可声明
-└── licenses/               各第三方许可证全文
+├── licenses/               各第三方许可证全文
+├── src/                    源码与构建脚本（app.js / vision.js / palm.js / cubelib.js / cube3d.js /
+│                           styles.css / index.template.html / build.py / fonts / palm_anchors.json）
+└── assets/licenses/        许可证原件（构建时复制到 licenses/）
+```
+
+## 在线地址与源码
+
+- 在线使用（GitHub Pages，手机可直接打开）：<https://mjyol124.github.io/tps/>
+- 源码仓库：<https://github.com/MJYOL124/tps>
+
+修改 `src/` 后重新生成 `index.html` / `sw.js` / `manifest.webmanifest`（在仓库根目录执行，产物写回根目录，可直接被 Pages 托管）：
+
+```bash
+python3 src/build.py
 ```
 
 ## 本地预览
