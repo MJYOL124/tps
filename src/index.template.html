@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>CubeTPS · 魔方 TPS 实时追踪</title>
+  <meta name="description" content="全屏摄像头录下复原过程，结束后离线逐帧识别招式，给出 CFOP / Roux 分步、OLL / PLL 公式、打乱展开图与 3D 复盘，并统计 TPS。完全在浏览器本地运行，手机也能用。">
+  <meta name="theme-color" content="#06090a">
+  <meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="CubeTPS">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <style>
+/*__FONTS__*/
+/*__STYLES__*/
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+
+    <!-- ============================ 计时 ============================ -->
+    <section class="view view-timer" id="viewTimer" aria-label="计时">
+      <div class="cam-stage" id="stage">
+        <video id="video" autoplay playsinline muted aria-label="摄像头实时画面"></video>
+        <canvas id="overlay" aria-hidden="true"></canvas>
+        <div class="cam-scrim cam-scrim-top" aria-hidden="true"></div>
+        <div class="cam-scrim cam-scrim-bottom" aria-hidden="true"></div>
+
+        <div class="hud-top">
+          <div class="lock-pill" id="lockPill" data-state="off" role="status" aria-live="polite">
+            <i aria-hidden="true"></i><span id="lockText">摄像头未开启</span>
+          </div>
+        </div>
+
+        <div class="timer-block" id="timerBlock">
+          <div class="timer-state" id="timerState">手平放在桌面 3 秒后抬起，开始计时</div>
+          <div class="timer-digits" aria-live="off"><span id="timerMain">0.00</span><small>s</small></div>
+          <div class="rec-line" id="recLine"><i aria-hidden="true"></i><span id="recText">45 fps · 前置 · 手势计时 · 录像识别</span></div>
+        </div>
+
+        <div class="hud-bottom">
+          <button class="flip-btn" id="flipBtn" type="button" aria-label="翻转摄像头" title="翻转摄像头" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 8.2h16M4 8.2l3-3M4 8.2l3 3"/>
+              <path d="M20 15.8H4M20 15.8l-3-3M20 15.8l-3 3"/>
+              <rect x="8.6" y="10.6" width="6.8" height="5.2" rx="1.4" fill="none"/>
+            </svg>
+            <span class="flip-label">翻转</span>
+          </button>
+        </div>
+
+        <!-- 开启摄像头 / 出错时的覆盖层 -->
+        <div class="start-screen" id="startScreen">
+          <div class="start-glow" aria-hidden="true"></div>
+          <div class="start-visual" aria-hidden="true">
+            <div class="radar-ring ring-a"></div>
+            <div class="radar-ring ring-b"></div>
+            <div class="radar-sweep"></div>
+            <div class="start-cube">
+              <svg viewBox="0 0 76 76" xmlns="http://www.w3.org/2000/svg">
+                <polygon points="38,4.5 67,21 67,55 38,71.5 9,55 9,21" fill="#0B1110"/>
+                <g stroke="#0B1110" stroke-width="1.8" stroke-linejoin="round">
+                  <polygon points="38.0,7.3 45.7,11.8 38.0,16.2 30.3,11.8" fill="#D2FF63"/>
+                  <polygon points="47.1,12.5 54.8,17.0 47.1,21.5 39.4,17.0" fill="#E2FF96"/>
+                  <polygon points="56.2,17.8 63.9,22.2 56.2,26.7 48.5,22.2" fill="#D2FF63"/>
+                  <polygon points="28.9,12.5 36.6,17.0 28.9,21.5 21.2,17.0" fill="#E2FF96"/>
+                  <polygon points="38.0,17.8 45.7,22.3 38.0,26.7 30.3,22.2" fill="#D2FF63"/>
+                  <polygon points="47.1,23.0 54.8,27.5 47.1,32.0 39.4,27.5" fill="#C6FF3D"/>
+                  <polygon points="19.8,17.8 27.5,22.2 19.8,26.7 12.1,22.2" fill="#D2FF63"/>
+                  <polygon points="28.9,23.0 36.6,27.5 28.9,32.0 21.2,27.5" fill="#C6FF3D"/>
+                  <polygon points="38.0,28.3 45.7,32.8 38.0,37.2 30.3,32.8" fill="#D2FF63"/>
+                  <polygon points="11.4,23.4 19.1,27.9 19.1,36.8 11.4,32.4" fill="#47DAC5"/>
+                  <polygon points="20.5,28.7 28.2,33.1 28.2,42.1 20.5,37.6" fill="#5BE7D2"/>
+                  <polygon points="29.6,33.9 37.3,38.4 37.3,47.3 29.6,42.9" fill="#47DAC5"/>
+                  <polygon points="11.4,33.9 19.1,38.4 19.1,47.3 11.4,42.9" fill="#5BE7D2"/>
+                  <polygon points="20.5,39.2 28.2,43.6 28.2,52.6 20.5,48.1" fill="#47DAC5"/>
+                  <polygon points="29.6,44.4 37.3,48.9 37.3,57.8 29.6,53.4" fill="#35CDB8"/>
+                  <polygon points="11.4,44.4 19.1,48.9 19.1,57.8 11.4,53.4" fill="#47DAC5"/>
+                  <polygon points="20.5,49.7 28.2,54.1 28.2,63.1 20.5,58.6" fill="#35CDB8"/>
+                  <polygon points="29.6,54.9 37.3,59.4 37.3,68.3 29.6,63.9" fill="#47DAC5"/>
+                  <polygon points="38.7,38.4 46.4,33.9 46.4,42.9 38.7,47.3" fill="#FFB450"/>
+                  <polygon points="47.8,33.1 55.5,28.7 55.5,37.6 47.8,42.1" fill="#FFC06B"/>
+                  <polygon points="56.9,27.9 64.6,23.4 64.6,32.4 56.9,36.8" fill="#FFB450"/>
+                  <polygon points="38.7,48.9 46.4,44.4 46.4,53.4 38.7,57.8" fill="#FFC06B"/>
+                  <polygon points="47.8,43.6 55.5,39.2 55.5,48.1 47.8,52.6" fill="#FFB450"/>
+                  <polygon points="56.9,38.4 64.6,33.9 64.6,42.9 56.9,47.3" fill="#F5A53F"/>
+                  <polygon points="38.7,59.4 46.4,54.9 46.4,63.9 38.7,68.3" fill="#FFB450"/>
+                  <polygon points="47.8,54.1 55.5,49.7 55.5,58.6 47.8,63.1" fill="#F5A53F"/>
+                  <polygon points="56.9,48.9 64.6,44.4 64.6,53.4 56.9,57.8" fill="#FFB450"/>
+                </g>
+              </svg>
+            </div>
+            <span class="scan-corner sc-tl"></span>
+            <span class="scan-corner sc-tr"></span>
+            <span class="scan-corner sc-bl"></span>
+            <span class="scan-corner sc-br"></span>
+          </div>
+          <p class="eyebrow">CUBE VISION TIMER</p>
+          <h1 id="startTitle">把魔方带进镜头</h1>
+          <p class="start-desc" id="startDesc">手平放桌面 3 秒后抬起开始计时，放回桌面结束；随后逐帧识别招式、分步公式并生成 3D 复盘。</p>
+          <button class="start-btn" id="startBtn" type="button">
+            <span class="spinner" aria-hidden="true"></span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 8.6A2.5 2.5 0 0 1 6.5 6.1h1.6l1.2-1.8h5.4l1.2 1.8h1.6A2.5 2.5 0 0 1 20 8.6v7.9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5V8.6Z"/>
+              <circle cx="12" cy="12.5" r="3.2"/>
+            </svg>
+            <span id="startBtnText">开启摄像头</span>
+          </button>
+          <p class="start-privacy">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="5" y="10.3" width="14" height="10" rx="2.6"/><path d="M8 10.3V7.7a4 4 0 0 1 8 0v2.6"/>
+            </svg>
+            <span>画面与录像只保存在本机，不会上传</span>
+          </p>
+          <p class="start-message" id="startMessage" role="alert" hidden></p>
+        </div>
+
+        <!-- 结束后的结果卡片 -->
+        <section class="result-sheet" id="resultSheet" hidden aria-live="polite">
+          <div class="result-analyzing" id="resultAnalyzing">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>正在整理录像，随后离线识别招式…</span>
+          </div>
+          <div class="result-body" id="resultBody" hidden>
+            <div class="result-head">
+              <div>
+                <p class="eyebrow">SOLVE REVIEW</p>
+                <h2>复原完成</h2>
+              </div>
+              <button class="result-close" id="resultClose" type="button" aria-label="关闭结果卡片">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+              </button>
+            </div>
+            <div class="result-time"><span id="resultTime">0.00</span><small>s</small><em id="resultSummary"></em></div>
+            <div class="result-grid">
+              <div><b id="resultMoves">0</b><span>步数</span></div>
+              <div><b id="resultAvg">0.0</b><span>平均 TPS</span></div>
+              <div><b id="resultMax">0</b><span>最高 TPS</span></div>
+              <div><b id="resultPause">0.00</b><span>停顿 (s)</span></div>
+            </div>
+            <div class="result-note" id="resultNote" hidden></div>
+            <div class="result-actions">
+              <button class="btn btn-ghost" id="resultAgain" type="button">继续下一把</button>
+              <button class="btn btn-lime" id="resultDetailBtn" type="button">查看复盘</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ============================ 复盘 ============================ -->
+    <section class="view view-review" id="viewReview" aria-label="复盘" hidden>
+      <div class="page" id="reviewListPage">
+        <header class="page-head">
+          <div>
+            <p class="eyebrow">REVIEW</p>
+            <h1>复盘</h1>
+            <p class="page-sub" id="reviewSub">每次复原的录像与逐帧分析结果</p>
+          </div>
+          <button class="text-btn" id="reviewClearBtn" type="button" hidden>清空</button>
+        </header>
+        <div class="review-list" id="reviewList"></div>
+        <div class="empty-state" id="reviewEmpty" hidden>
+          <div class="empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="8" width="30" height="32" rx="7"/><path d="M18 18h12M18 25h12M18 32h7"/>
+            </svg>
+          </div>
+          <h2>还没有复盘记录</h2>
+          <p>回到「计时」，开启摄像头录一把复原，停手后会自动分析并保存在这里。</p>
+          <button class="btn btn-lime" id="emptyGoTimer" type="button">去计时</button>
+        </div>
+      </div>
+
+      <div class="page detail-page" id="reviewDetailPage" hidden>
+        <header class="page-head detail-head">
+          <button class="icon-btn back-btn" id="detailBack" type="button" aria-label="返回复盘列表">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>
+          </button>
+          <div class="detail-title">
+            <h1>复盘详情</h1>
+            <p class="page-sub" id="detailSub"></p>
+          </div>
+          <button class="text-btn danger" id="detailDelete" type="button">删除</button>
+        </header>
+
+        <div class="detail-body" id="detailBody">
+          <div class="detail-video-wrap" id="detailVideoWrap">
+            <video id="detailVideo" playsinline controls preload="metadata" aria-label="本次复原录像"></video>
+          </div>
+          <p class="video-missing" id="videoMissing" hidden>这次没有可用的录像，仅保留分析数据。</p>
+
+          <div class="speed-row" id="speedRow" hidden>
+            <span class="speed-label">回放速度</span>
+            <div class="segmented small" id="speedSeg" role="group" aria-label="回放速度">
+              <button type="button" data-speed="0.25" aria-pressed="false">0.25×</button>
+              <button type="button" data-speed="0.5" aria-pressed="false">0.5×</button>
+              <button type="button" data-speed="1" aria-pressed="true" class="active">1×</button>
+            </div>
+          </div>
+
+          <div class="detail-stats" id="detailStats">
+            <div class="stat-cell stat-accent"><span>用时</span><strong><b id="dTime">0.00</b><small>s</small></strong></div>
+            <div class="stat-cell"><span>步数</span><strong><b id="dMoves">0</b><small>步</small></strong></div>
+            <div class="stat-cell"><span>平均 TPS</span><strong><b id="dAvg">0.0</b></strong></div>
+            <div class="stat-cell"><span>最高 TPS</span><strong><b id="dMax">0</b></strong></div>
+            <div class="stat-cell"><span>停顿合计</span><strong><b id="dPause">0.00</b><small>s</small></strong></div>
+            <div class="stat-cell"><span>最长停顿</span><strong><b id="dPauseMax">0.00</b><small>s</small></strong></div>
+          </div>
+
+          <article class="replay-card" id="cube3dCard" hidden>
+            <div class="chart-head">
+              <div><span class="chart-title">3D 复盘</span><span class="chart-sub" id="cube3dSub"></span></div>
+              <button class="btn btn-ghost small" id="cube3dPlay" type="button">▶ 播放</button>
+            </div>
+            <div class="cube3d-wrap"><canvas id="cube3d" role="img" aria-label="3D 魔方复盘"></canvas></div>
+            <p class="cube3d-info" id="cube3dInfo"></p>
+          </article>
+
+          <article class="steps-card" id="detailStepsCard" hidden>
+            <div class="chart-head">
+              <div><span class="chart-title">复原公式与分步</span><span class="chart-sub" id="detailMethod"></span></div>
+              <span class="chart-legend"><span id="detailAnalyze"></span></span>
+            </div>
+            <p class="track-fail" id="detailFailedNote" hidden></p>
+            <div class="alg-full" id="detailAlg"></div>
+            <div class="steps-list" id="detailSteps"></div>
+          </article>
+
+          <article class="scramble-card" id="detailScrambleCard" hidden>
+            <div class="chart-head">
+              <div><span class="chart-title">打乱与展开图</span><span class="chart-sub">由本次复原公式反推</span></div>
+            </div>
+            <div class="scramble-row">
+              <div class="scramble-net" id="detailScrambleNet"></div>
+              <div class="scramble-alg" id="detailScrambleAlg"></div>
+            </div>
+          </article>
+
+          <article class="chart-card">
+            <div class="chart-head">
+              <div><span class="chart-title">TPS 曲线</span><span class="chart-sub">滑动 1 秒窗口</span></div>
+              <span class="chart-legend"><i aria-hidden="true"></i><span id="dCurveMax">峰值 0 TPS</span></span>
+            </div>
+            <div class="chart-wrap"><canvas id="detailChart" role="img" aria-label="本次复原的 TPS 曲线"></canvas></div>
+          </article>
+
+          <article class="timeline-card">
+            <div class="chart-head">
+              <div><span class="chart-title">动作时间线</span><span class="chart-sub">每一根竖线 = 一步</span></div>
+              <span class="timeline-legend"><i class="lg-lime" aria-hidden="true"></i>转动<i class="lg-amber" aria-hidden="true"></i>停顿</span>
+            </div>
+            <div class="timeline-wrap"><canvas id="detailTimeline" role="img" aria-label="本次复原的动作时间线"></canvas></div>
+            <p class="timeline-note" id="timelineNote"></p>
+          </article>
+
+          <p class="detail-foot" id="detailFoot"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================ 设置 ============================ -->
+    <section class="view view-settings" id="viewSettings" aria-label="设置" hidden>
+      <div class="page">
+        <header class="page-head">
+          <div>
+            <p class="eyebrow">SETTINGS</p>
+            <h1>设置</h1>
+            <p class="page-sub">摄像头、录制与分析偏好</p>
+          </div>
+        </header>
+
+        <div class="settings-group">
+          <h2 class="group-title">摄像头</h2>
+          <div class="setting-row">
+            <div class="setting-copy"><b>默认摄像头</b><span>打开页面或翻转时优先使用</span></div>
+            <div class="segmented small" id="setFacing" role="group" aria-label="默认摄像头">
+              <button type="button" data-facing="user" aria-pressed="true" class="active">前置</button>
+              <button type="button" data-facing="environment" aria-pressed="false">后置</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy"><b>采集帧率</b><span>默认 45 帧；手速很快时可改 60 帧</span></div>
+            <div class="segmented small" id="setFps" role="group" aria-label="采集帧率">
+              <button type="button" data-fps="30" aria-pressed="false">30</button>
+              <button type="button" data-fps="45" aria-pressed="true" class="active">45</button>
+              <button type="button" data-fps="60" aria-pressed="false">60</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h2 class="group-title">计时（手势自动）</h2>
+          <div class="setting-row">
+            <div class="setting-copy"><b>手平放桌面 3 秒后抬起 → 开始计时</b><span>计时页只保留翻转摄像头按钮，其余全自动</span></div>
+            <span class="setting-fixed">固定开启</span>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy"><b>手重新放回桌面 → 停止计时</b><span>停止后立即整理录像，随后离线逐帧识别招式</span></div>
+            <span class="setting-fixed">固定开启</span>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h2 class="group-title">分析</h2>
+          <div class="setting-row">
+            <div class="setting-copy"><b>动作灵敏度</b><span>漏记调「灵敏」，把停顿或杂动作记成转动时调「稳健」</span></div>
+            <div class="segmented small" id="setSens" role="group" aria-label="动作灵敏度">
+              <button type="button" data-sens="low" aria-pressed="false">稳健</button>
+              <button type="button" data-sens="normal" aria-pressed="true" class="active">标准</button>
+              <button type="button" data-sens="high" aria-pressed="false">灵敏</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h2 class="group-title">数据</h2>
+          <div class="setting-row">
+            <div class="setting-copy"><b>复盘记录</b><span id="setRecordsInfo">本机保存 0 条记录</span></div>
+            <button class="btn btn-ghost small" id="setClearRecords" type="button">清除全部</button>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h2 class="group-title">帮助与关于</h2>
+          <div class="setting-row">
+            <div class="setting-copy"><b>使用说明</b><span>三步上手、TPS 与停顿怎么算、如何更准</span></div>
+            <button class="btn btn-ghost small" id="setGuide" type="button">查看</button>
+          </div>
+        </div>
+
+        <p class="settings-about">CubeTPS v3 · 画面、录像、招式识别与统计全部留在本机浏览器。<br>魔方定位使用 CubeCheck 角点模型（AGPL-3.0），推理运行时 ONNX Runtime Web（MIT）；本页面代码同样以 AGPL-3.0 发布。</p>
+      </div>
+    </section>
+
+    <!-- ============================ 底部菜单栏 ============================ -->
+    <nav class="tabbar" id="tabbar" role="tablist" aria-label="主导航">
+      <button type="button" data-tab="timer" role="tab" aria-selected="true" class="active">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="13.4" r="7.1"/><path d="M12 9.6v3.8l2.6 1.7"/><path d="M9.4 3.4h5.2"/><path d="M12 3.4v2.9"/>
+        </svg>
+        <span>计时</span>
+      </button>
+      <button type="button" data-tab="review" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3.6" y="5.2" width="16.8" height="13.6" rx="3.4"/><path d="M10.2 9.4l4.4 2.6-4.4 2.6V9.4Z" fill="currentColor" stroke="none"/>
+        </svg>
+        <span>复盘</span>
+      </button>
+      <button type="button" data-tab="settings" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3.2"/><path d="M19.2 12a7.2 7.2 0 0 0-.1-1.2l2-1.5-1.9-3.4-2.4 1a7.5 7.5 0 0 0-2-1.2L14.4 3h-4l-.4 2.6a7.5 7.5 0 0 0-2 1.2l-2.4-1-1.9 3.4 2 1.5a7.2 7.2 0 0 0 0 2.4l-2 1.5 1.9 3.4 2.4-1c.6.5 1.3.9 2 1.2l.4 2.6h4l.4-2.6c.7-.3 1.4-.7 2-1.2l2.4 1 1.9-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/>
+        </svg>
+        <span>设置</span>
+      </button>
+    </nav>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <dialog class="modal" id="infoDialog" aria-labelledby="infoTitle">
+    <div class="modal-inner">
+      <div class="modal-head">
+        <div>
+          <p class="eyebrow">FIELD GUIDE</p>
+          <h2 id="infoTitle">使用说明</h2>
+        </div>
+        <button class="modal-close" id="infoClose" type="button" aria-label="关闭使用说明">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <section class="modal-section">
+          <h3><span>01</span>三步上手</h3>
+          <ol>
+            <li>把手机架好或拿稳，让魔方在画面中央，<strong>一个角或两三个面同时入镜</strong>，光线均匀、不要逆光。</li>
+            <li>把手<strong>平放在魔方前方的桌面上 3 秒以上</strong>，然后抬起手——计时自动开始并开始录制。</li>
+            <li>复原完成后把<strong>手重新放回桌面</strong>，计时停止；录像会在后台逐帧识别招式，完成后在「复盘」里可看分步公式、打乱展开图与 3D 还原过程。</li>
+          </ol>
+        </section>
+        <section class="modal-section">
+          <h3><span>02</span>怎么算出来的</h3>
+          <div class="rule-grid">
+            <div class="rule"><b>用时</b><span>从第一次转动开始，到最后一转结束；开始前的等待不计入。</span></div>
+            <div class="rule"><b>步数 / 平均 TPS</b><span>逐帧分析录像里的转动峰值得到步数；平均 TPS = 步数 ÷ 用时。</span></div>
+            <div class="rule"><b>招式识别</b><span>结束后对录像离线逐帧识别（每步 3 遍采样投票），得到 R U F' 这样的招式字母，并同时识别 x / y / z 转体。</span></div>
+            <div class="rule"><b>公式分步</b><span>识别出的公式若确实能复原魔方，会按 CFOP（Cross / F2L / OLL / PLL）或 Roux（左桥 / 右桥 / 顶部侧面 / 顶部完全复原）分步，并标出遇到的 OLL / PLL 组合；每一步的用时包含前一步之后的停顿。</span></div>
+            <div class="rule"><b>追踪失败</b><span>如果漏识别、多识别或公式无法复原，会明确显示「追踪失败」，但 TPS、曲线、时间线仍然保留。</span></div>
+            <div class="rule"><b>最高 TPS</b><span>整段复原中任意 1 秒窗口内步数的最大值。</span></div>
+            <div class="rule"><b>停顿</b><span>相邻两步的间隔明显长于正常节奏（超过约 0.4 秒）的部分，计入停顿合计。</span></div>
+          </div>
+        </section>
+        <section class="modal-section">
+          <h3><span>03</span>让分析更准</h3>
+          <ul>
+            <li>默认按 45 帧录制与识别；手速很快（14 TPS 以上）时可把采集帧率设为 <strong>60 帧</strong>，并用后置摄像头或光线更好的那枚镜头。</li>
+            <li>每次做一个干脆的 90° 转动；连续猛拧成一团时可能被合并成一步。</li>
+            <li>开始前先摆好魔方、不要拿起来晃；停顿期间尽量别来回转动手腕。</li>
+            <li>误记偏多时把灵敏度调到「稳健」；小动作漏记时调到「灵敏」。</li>
+          </ul>
+        </section>
+        <section class="modal-section">
+          <h3><span>04</span>录像与复盘</h3>
+          <p>每次计时会录制摄像头画面并保存小尺寸彩色采样帧。结束后先做 TPS 分析并立刻存入本机浏览器（IndexedDB），招式识别在后台分步进行：复盘列表会显示识别进度，完成后才能点进详情。详情里有回放（支持 0.25× / 0.5× 慢放）、TPS 曲线、动作时间线、复原公式与 CFOP / Roux 分步、OLL / PLL 公式、打乱公式与展开图，以及按打乱状态和复原公式逐步还原的 3D 魔方。「设置 → 清除全部」可一次性删除。</p>
+        </section>
+        <section class="modal-section">
+          <h3><span>05</span>隐私与技术</h3>
+          <p>所有画面、录像、推理与统计都留在你的浏览器里，<strong>不上传任何数据</strong>。魔方定位使用本地运行的 CubeCheck 角点模型（finder + refiner），动作分析与招式识别使用框内帧间运动、颜色面识别和内置 3×3×3 魔方模拟器；首次加载后支持离线使用。</p>
+        </section>
+      </div>
+      <div class="modal-foot">
+        定位模型来自 <a href="https://github.com/darshanvss/cubecheck" target="_blank" rel="noopener noreferrer">CubeCheck</a>（© darshanvss，AGPL-3.0）；推理运行时 ONNX Runtime Web（MIT）。本页面代码同样以 AGPL-3.0 发布，完整许可与第三方声明见项目目录内的 LICENSE 与 NOTICE。
+      </div>
+    </div>
+  </dialog>
+
+  <noscript>
+    <div style="position:fixed;inset:0;background:#06090a;color:#f2f7ef;display:grid;place-items:center;padding:24px;text-align:center;z-index:100">CubeTPS 需要启用 JavaScript 才能打开摄像头并识别魔方。</div>
+  </noscript>
+
+  <script src="./vendor/ort.wasm.min.js"></script>
+  <script>
+/*__CUBELIB__*/
+  </script>
+  <script>
+/*__CUBE3D__*/
+  </script>
+  <script>
+/*__VISION__*/
+
+/*__PALM_ANCHORS__*/
+
+/*__PALM__*/
+  </script>
+  <script>
+/*__APP__*/
+  </script>
+</body>
+</html>
