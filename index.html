@@ -5870,6 +5870,10 @@ var PALM_ANCHORS = [0.02083333,0.02083333,0.02083333,0.02083333,0.0625,0.0208333
   var RGB_SIDE = 96;              // colour frames used for offline move recognition
   var REC_MAX_FRAMES = 2700;      // ~60 s @ 45 fps
   var GESTURE_HOLD_MS = 3000;     // hand flat on the table this long, then lifted -> start
+  // Palm inference runs four 192x192 passes on one wasm thread and can take 1-3 s per
+  // detection on phones. Keep enough history that the confirmation does not expire
+  // between two consecutive detections on slow devices.
+  var HAND_HISTORY_MS = 5000;
 
   var el = {
     viewTimer: $('viewTimer'), viewReview: $('viewReview'), viewSettings: $('viewSettings'),
@@ -6314,15 +6318,17 @@ var PALM_ANCHORS = [0.02083333,0.02083333,0.02083333,0.02083333,0.0625,0.0208333
     } else {
       gesture.missStreak++;
     }
-    while (gesture.hist.length && t - gesture.hist[0].t > 1300) gesture.hist.shift();
-    while (gesture.votes.length && t - gesture.votes[0].t > 1600) gesture.votes.shift();
+    while (gesture.hist.length && t - gesture.hist[0].t > HAND_HISTORY_MS) gesture.hist.shift();
+    while (gesture.votes.length && t - gesture.votes[0].t > HAND_HISTORY_MS) gesture.votes.shift();
 
     if (has) {
       var b2 = hs.box;
       var cx2 = (b2.x0 + b2.x1) / 2, cy2 = (b2.y0 + b2.y1) / 2;
       var still = false, confirmed = false;
       var ref = null;
-      for (var i = 0; i < gesture.hist.length; i++) {
+      // Compare against the most recent sample that is at least 300 ms old. Picking the
+      // oldest sample in the window made the result drift whenever inference was slow.
+      for (var i = gesture.hist.length - 1; i >= 0; i--) {
         if (t - gesture.hist[i].t >= 300) { ref = gesture.hist[i]; break; }
       }
       if (ref && Math.hypot(cx2 - ref.cx, cy2 - ref.cy) < 0.065) still = true;
@@ -6333,7 +6339,6 @@ var PALM_ANCHORS = [0.02083333,0.02083333,0.02083333,0.02083333,0.0625,0.0208333
       for (i = gesture.votes.length - 1; i >= 0; i--) {
         var v = gesture.votes[i];
         if (Math.hypot(v.cx - cx2, v.cy - cy2) < 0.075) { near++; sum += v.score; }
-        if (t - v.t > 1500) break;
       }
       if (near >= 2 && (sum / near) >= 0.36) confirmed = true;
       if ((hs.score || 0) >= 0.75 && near >= 2) confirmed = true;
@@ -6390,7 +6395,14 @@ var PALM_ANCHORS = [0.02083333,0.02083333,0.02083333,0.02083333,0.0625,0.0208333
           if (token !== handToken || gen !== state.loopGen) return;
           var cands = (res && res.cands) || [];
           if (!cands.length) { applyHandStats(t0, null); return; }
-          var needFace = palm.facesReady && (performance.now() - faceAt > 600);
+          // Decode before running the face model: raw anchor rows are almost always
+          // non-empty, and running a 640x640 face pass when there is no hand candidate
+          // (or when the palm detection is already very confident) wastes most of the
+          // inference budget and slows both holding and lifting the hand.
+          var preliminary = CubePalm.decodePalmCands(cands, state.vw, state.vh, 0.28);
+          if (!preliminary) { applyHandStats(t0, null); return; }
+          var needFace = palm.facesReady && (preliminary.score || 0) < 0.78 &&
+            (performance.now() - faceAt > 600);
           var fp = needFace ? grabFrameBitmap().then(function (bmp) {
             if (!bmp) return [];
             return palm.detectFaces(bmp);
@@ -7024,7 +7036,9 @@ var PALM_ANCHORS = [0.02083333,0.02083333,0.02083333,0.02083333,0.0625,0.0208333
       }
       if (phase === 'armed') appendRecFrame(t, data, rgb, hs);
       // ---- hand-on-table gesture: flat on table >= 3 s, then lifted -> start ----
-      if (hs) updateGestureIdle(t, hs);
+      // Always advance the gesture state machine, including when the hand disappeared
+      // (hs === null). Skipping the null case meant lifting the hand never started the timer.
+      updateGestureIdle(t, hs);
       return;
     }
 

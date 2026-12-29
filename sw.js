@@ -1,5 +1,5 @@
 /* CubeTPS service worker — 离线缓存（版本随构建自动变化） */
-const VERSION = 'cubetps-6d179aaf4a';
+const VERSION = 'cubetps-927e6e6b73';
 const PRECACHE = [
   './',
   './index.html',
